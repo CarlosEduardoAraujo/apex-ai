@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from PySide6.QtCore import QPoint, QRectF, Qt, QTimer
+from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
@@ -287,8 +287,17 @@ class OverlayManager:
             win.content.setMinimumSize(0, 0)
             win.resize(w, h)
             x, y = ocfg.get("x"), ocfg.get("y")
+            screens = QGuiApplication.screens()
             if x is None or y is None:
                 x, y = self._default_position(oid, w, h)
+            elif screens:
+                ix, iy = int(x), int(y)
+                on_any_screen = any(
+                    scr.availableGeometry().intersects(QRect(ix, iy, max(40, w // 2), max(30, h // 2)))
+                    for scr in screens
+                )
+                if not on_any_screen:
+                    x, y = self._default_position(oid, w, h)
             win.move(int(x), int(y))
             win.set_locked(self._locked)
             if oid == "radar":

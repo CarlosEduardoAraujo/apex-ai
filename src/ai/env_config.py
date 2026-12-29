@@ -10,7 +10,7 @@ _KEY_LINE_RE = re.compile(r"^\s*GEMINI_API_KEY\s*=")
 
 
 def normalize_api_key(api_key: str | None) -> str:
-    raw = (api_key or "").strip().strip('"').strip("'").strip()
+    raw = (api_key or "").replace("\r", "").replace("\n", "").strip().strip('"').strip("'").strip()
     if raw.lower() in _PLACEHOLDER_KEYS:
         return ""
     return raw
@@ -53,7 +53,13 @@ def save_gemini_api_key(api_key: str | None, env_path: Path = Path(".env")) -> s
             new_lines.append("# Chave da API Google AI Studio (Gemini) — gerenciada pelo Apex AI")
         new_lines.append(f"GEMINI_API_KEY={clean}")
 
-    env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+    tmp_path = env_path.with_name(f".{env_path.name}.{os.getpid()}.tmp")
+    tmp_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+    try:
+        os.chmod(tmp_path, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp_path, env_path)
 
     if clean:
         os.environ["GEMINI_API_KEY"] = clean

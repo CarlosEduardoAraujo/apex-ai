@@ -164,10 +164,12 @@ class RulesEngine:
                     self._fuel_low_fired = True
                     self._emit(events, "fuel_critical", f"Autonomia critica: {laps_rem:.2f} voltas")
             elif laps_rem <= self.config.low_fuel_laps_warning:
+                if laps_rem > (self.config.low_fuel_laps_critical + 0.3):
+                    self._fuel_critical_fired = False
                 if not self._fuel_low_fired:
                     self._fuel_low_fired = True
                     self._emit(events, "fuel_low", f"Autonomia baixa: {laps_rem:.2f} voltas")
-            elif laps_rem > (self.config.low_fuel_laps_warning + 1.0):
+            elif laps_rem > (self.config.low_fuel_laps_warning + 0.3):
                 self._fuel_low_fired = False
                 self._fuel_critical_fired = False
 

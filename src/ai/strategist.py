@@ -393,7 +393,11 @@ class RaceStrategist:
                 "servicos do box",
             )
         ):
-            plan = decode_pit_service_plan(state.pit.pit_sv_flags, state.pit.pit_sv_fuel_l)
+            plan = decode_pit_service_plan(
+                state.pit.pit_sv_flags,
+                state.pit.pit_sv_fuel_l,
+                state.pit.pit_sv_tire_compound,
+            )
             if not plan["has_any_service"]:
                 return "Não há nenhum serviço programado no box agora — tudo está desmarcado."
             items: list[str] = []

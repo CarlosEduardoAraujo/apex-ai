@@ -129,12 +129,12 @@ def resolve_country_iso(flair_name: str | None, club_name: str | None = None) ->
             return cleaned.upper()
         if cleaned in _COUNTRY_NAME_TO_ISO:
             return _COUNTRY_NAME_TO_ISO[cleaned]
-        for key, iso in _COUNTRY_NAME_TO_ISO.items():
-            if key in cleaned:
-                return iso
         for us_kw in _US_CLUB_KEYWORDS:
             if us_kw in cleaned:
                 return "US"
+        for key, iso in _COUNTRY_NAME_TO_ISO.items():
+            if key in cleaned:
+                return iso
     return "IR"
 
 

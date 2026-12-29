@@ -18,6 +18,7 @@ REQUIRED_PACKAGES: tuple[tuple[str, str], ...] = (
     ("PySide6", "PySide6"),
     ("speech_recognition", "SpeechRecognition"),
     ("pynput", "pynput"),
+    ("cryptography", "cryptography"),
 )
 
 

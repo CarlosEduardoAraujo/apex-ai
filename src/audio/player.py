@@ -533,8 +533,10 @@ class AudioPlayer:
         self._play_audio_array(audio, sample_rate=sample_rate, channels=channels)
 
     def _play_pcm_bytes(self, pcm_bytes: bytes, sample_rate: int) -> None:
-        if not pcm_bytes:
+        if len(pcm_bytes) < 2:
             return
+        if len(pcm_bytes) % 2:
+            pcm_bytes = pcm_bytes[:-1]
         audio = np.frombuffer(pcm_bytes, dtype=np.int16)
         if self.radio_filter:
             audio = apply_radio_filter(audio, sample_rate=sample_rate, add_squelch=True)

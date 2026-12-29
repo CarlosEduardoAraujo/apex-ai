@@ -77,20 +77,20 @@ overlays:
     h: 310
   relative:
     enabled: true
-    x: 2046
-    y: 1096
+    x: 1406
+    y: 780
     w: 490
     h: 272
   spotter_rejoin:
     enabled: false
-    x: 1040
+    x: 720
     y: 18
     w: 480
     h: 78
   inputs:
     enabled: true
-    x: 1045
-    y: 1268
+    x: 725
+    y: 950
     w: 470
     h: 98
 obs:
