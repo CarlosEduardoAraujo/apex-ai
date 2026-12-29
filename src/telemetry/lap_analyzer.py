@@ -778,7 +778,9 @@ class LapCornerAnalyzer:
                 "corner_summary": corner_summary,
                 "laps": laps_dicts,
             }
-            self._session_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp_file = self._session_file.with_name(f".{self._session_file.name}.tmp")
+            tmp_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp_file.replace(self._session_file)
 
             self.store.update_profile_from_session(
                 car_name=self._car_name,

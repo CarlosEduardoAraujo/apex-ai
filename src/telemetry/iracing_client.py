@@ -359,7 +359,23 @@ class IRacingClient(TelemetryClient):
         if self._last_lap_seen == -1:
             self._last_lap_seen = current_lap
             self._lap_start_fuel_l = fuel_level_l
-        elif current_lap > self._last_lap_seen or wrapped_finish:
+        elif current_lap > self._last_lap_seen:
+            wrapped_from = getattr(self, "_wrapped_from_lap", None)
+            self._wrapped_from_lap = None
+            if wrapped_from is not None and current_lap == wrapped_from + 1:
+                # Ja contabilizamos essa passagem de linha via wrapped_finish
+                self._last_lap_seen = current_lap
+            else:
+                if self._lap_start_fuel_l is not None and not self._was_on_pit_road and not on_pit_road:
+                    used = self._lap_start_fuel_l - fuel_level_l
+                    if 0.05 < used < 25.0:
+                        self._last_lap_fuel_used = used
+                        self._lap_fuel_history.append(used)
+
+                self._stint_laps += 1
+                self._last_lap_seen = current_lap
+                self._lap_start_fuel_l = fuel_level_l
+        elif wrapped_finish and getattr(self, "_wrapped_from_lap", None) != current_lap:
             if self._lap_start_fuel_l is not None and not self._was_on_pit_road and not on_pit_road:
                 used = self._lap_start_fuel_l - fuel_level_l
                 if 0.05 < used < 25.0:
@@ -367,9 +383,10 @@ class IRacingClient(TelemetryClient):
                     self._lap_fuel_history.append(used)
 
             self._stint_laps += 1
-            self._last_lap_seen = current_lap
+            self._wrapped_from_lap = current_lap
             self._lap_start_fuel_l = fuel_level_l
         elif current_lap < self._last_lap_seen:
+            self._wrapped_from_lap = None
             self._last_lap_seen = current_lap
             self._lap_start_fuel_l = fuel_level_l
             self._stint_laps = 0

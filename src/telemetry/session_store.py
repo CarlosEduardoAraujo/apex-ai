@@ -76,7 +76,11 @@ class SessionStore:
             try:
                 return json.loads(p_path.read_text(encoding="utf-8"))
             except Exception:
-                pass
+                try:
+                    backup = p_path.with_name(f"profile.corrupt.{datetime.now().strftime('%Y%m%d_%H%M%S')}.json")
+                    p_path.replace(backup)
+                except OSError:
+                    pass
         return {
             "car": car_name,
             "track": track_name,

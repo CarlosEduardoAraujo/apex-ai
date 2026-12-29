@@ -470,12 +470,15 @@ class RaceEngineerApp:
             self.add_race_control_event(ai_feed_msg[1])
 
         if yaml_text is not None:
-            try:
-                tmp_cfg = self.config_path.with_suffix(self.config_path.suffix + ".tmp")
-                tmp_cfg.write_text(yaml_text, encoding="utf-8")
-                os.replace(tmp_cfg, self.config_path)
-            except Exception as exc:
-                print(f"[AVISO] Falha ao salvar {self.config_path}: {exc}")
+            with self._settings_lock:
+                try:
+                    tmp_cfg = self.config_path.with_name(
+                        f".{self.config_path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+                    )
+                    tmp_cfg.write_text(yaml_text, encoding="utf-8")
+                    os.replace(tmp_cfg, self.config_path)
+                except Exception as exc:
+                    print(f"[AVISO] Falha ao salvar {self.config_path}: {exc}")
 
         if not patch.get("_silent"):
             self._add_feed("pit", "CONFIG", "Configurações atualizadas e salvas.")
@@ -590,7 +593,7 @@ class RaceEngineerApp:
             elapsed = time.monotonic() - tick_start
             sleep_for = capture_interval - elapsed
             if sleep_for > 0:
-                time.sleep(sleep_for)
+                self._stop_event.wait(sleep_for)
 
     def handle_command(self, line: str, turn_metrics: dict[str, Any] | None = None) -> bool:
         """Processa comandos /pit, /chat, /status ou perguntas/comandos livres ao Engenheiro."""

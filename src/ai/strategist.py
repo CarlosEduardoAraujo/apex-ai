@@ -176,7 +176,11 @@ class RaceStrategist:
             if not is_valid_api_key(self._api_key):
                 raise RuntimeError("GEMINI_API_KEY nao configurada.")
             if self._client is None:
-                self._client = genai.Client(api_key=self._api_key)
+                http_opts = types.HttpOptions(timeout=20000) if hasattr(types, "HttpOptions") else {"timeout": 20000}
+                try:
+                    self._client = genai.Client(api_key=self._api_key, http_options=http_opts)
+                except TypeError:
+                    self._client = genai.Client(api_key=self._api_key)
             return self._client
 
     def build_context(self, state: RaceState) -> dict[str, Any]:
@@ -345,6 +349,8 @@ class RaceStrategist:
 
         try:
             parsed = json.loads(raw_text)
+            if not isinstance(parsed, dict):
+                return " ".join(raw_text.split()), []
             reply = str(parsed.get("reply") or "").strip()
             actions = parsed.get("actions") if isinstance(parsed.get("actions"), list) else []
             if not reply:

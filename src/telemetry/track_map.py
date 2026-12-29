@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import threading
+import time
 from typing import Any
 
 from src.telemetry.session_store import slugify
@@ -273,8 +274,17 @@ class TrackMapBuilder:
             if slug in self._maps_cache:
                 return self._maps_cache[slug]
 
-            fpath = self.cache_dir / f"{slug}.json"
-            if fpath.is_file():
+            missing_map = getattr(self, "_missing_map_at", None)
+            if missing_map is None:
+                missing_map = {}
+                self._missing_map_at = missing_map
+            now_mono = time.monotonic()
+            last_miss = missing_map.get(slug)
+            if last_miss is not None and (now_mono - last_miss) < 10.0:
+                fpath = None
+            else:
+                fpath = self.cache_dir / f"{slug}.json"
+            if fpath is not None and fpath.is_file():
                 try:
                     raw = json.loads(fpath.read_text(encoding="utf-8"))
                     pts = [(float(p[0]), float(p[1])) for p in raw.get("points", []) if len(p) == 2]
@@ -286,9 +296,13 @@ class TrackMapBuilder:
                             is_preset=False,
                         )
                         self._maps_cache[slug] = data
+                        missing_map.pop(slug, None)
                         return data
                 except Exception:
                     pass
+                missing_map[slug] = now_mono
+            elif fpath is not None:
+                missing_map[slug] = now_mono
 
             low = (track_name or "").lower()
             if "interlagos" in low or "jose carlos pace" in low or "jose_carlos_pace" in slug:

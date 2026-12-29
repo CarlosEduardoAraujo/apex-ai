@@ -1120,18 +1120,25 @@ class PitWallWindow(QMainWindow):
         if not isinstance(report, CrashReport) or self._showing_crash_dialog:
             return
         self._showing_crash_dialog = True
+        dlg = None
         try:
             dlg = CrashReportDialog(report, parent=self)
             dlg.exec()
         finally:
+            if dlg is not None:
+                dlg.deleteLater()
             self._showing_crash_dialog = False
 
     def _maybe_show_discord_welcome(self) -> None:
         if not self.isVisible():
             return
         dlg = DiscordWelcomeDialog(parent=self)
-        dlg.exec()
-        if dlg.dont_show_again:
+        try:
+            dlg.exec()
+            dont_show = dlg.dont_show_again
+        finally:
+            dlg.deleteLater()
+        if dont_show:
             self.app.apply_settings_update({"ui": {"show_discord_card": False}, "_silent": True})
 
     def _refresh_embedded_inputs(self) -> None:
@@ -1160,7 +1167,10 @@ class PitWallWindow(QMainWindow):
     def _open_settings(self, _checked: bool = False, *, focus_api_key: bool = False) -> None:
         was_configured = self.app.strategist.is_configured
         dlg = SettingsDialog(self.app, parent=self, focus_api_key=focus_api_key)
-        dlg.exec()
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
         if was_configured and not self.app.strategist.is_configured:
             self._offline_banner_dismissed = False
         self._sync_ai_banner()
@@ -1173,7 +1183,10 @@ class PitWallWindow(QMainWindow):
             integrity_status=self._integrity_status,
             parent=self,
         )
-        dlg.exec()
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
         self._sync_ai_banner()
 
     def _check_updates_async(self) -> None:
@@ -1210,19 +1223,29 @@ class PitWallWindow(QMainWindow):
         if res.error:
             return f"⚠ {res.error}"
         if res.update_available and res.release is not None:
-            self._update_available_signal.emit(res.release)
+            try:
+                self._update_available_signal.emit(res.release)
+            except RuntimeError:
+                pass
             return f"Nova versão v{res.release.version} encontrada!"
         return f"✓ Você já está na versão mais recente (v{res.current_version})."
 
     def _show_update_dialog_on_ui_thread(self, release_obj: object) -> None:
-        if not isinstance(release_obj, ReleaseInfo):
+        if not isinstance(release_obj, ReleaseInfo) or getattr(self, "_showing_update_dialog", False):
             return
-        dlg = UpdateDialog(
-            release_obj,
-            on_ready_to_restart=self._close_for_update,
-            parent=self if self.isVisible() else None,
-        )
-        dlg.exec()
+        self._showing_update_dialog = True
+        dlg = None
+        try:
+            dlg = UpdateDialog(
+                release_obj,
+                on_ready_to_restart=self._close_for_update,
+                parent=self if self.isVisible() else None,
+            )
+            dlg.exec()
+        finally:
+            if dlg is not None:
+                dlg.deleteLater()
+            self._showing_update_dialog = False
 
     def _close_for_update(self) -> None:
         self._force_quit = True

@@ -499,7 +499,10 @@ class PushToTalkMonitor:
             self._is_held = pressed
             cb = self._on_press if pressed else self._on_release
         if cb is not None:
-            try:
-                cb()
-            except Exception as exc:
-                logger.warning("Erro no callback PTT: %s", exc)
+            def _dispatch() -> None:
+                try:
+                    cb()
+                except Exception as exc:
+                    logger.warning("Erro no callback PTT: %s", exc)
+
+            threading.Thread(target=_dispatch, name="PTTCallback", daemon=True).start()
