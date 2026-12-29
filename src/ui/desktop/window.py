@@ -43,7 +43,7 @@ from src.ui.desktop.track_map_widget import TrackMapWidget
 from src.ui.desktop.update_dialog import UpdateDialog
 from src.updater.integrity import IntegrityStatus, verify_self_integrity
 from src.updater.updater import ReleaseInfo, check_for_updates
-from src.version import __version__, get_resource_path
+from src.version import GITHUB_REPO_SLUG, __version__, get_resource_path
 from src.ui.desktop.widgets import (
     CarDiagramWidget,
     DiagBarRow,
@@ -170,7 +170,9 @@ class PitWallWindow(QMainWindow):
 
         self._integrity_banner = self._build_integrity_warning_banner()
         self._main_lay.addWidget(self._integrity_banner)
-        self._integrity_banner.setVisible(not self._integrity_status.verified)
+        self._integrity_banner.setVisible(
+            not self._integrity_status.verified and self._integrity_status.status != "missing_manifest"
+        )
 
         self._cols = QHBoxLayout()
         self._cols.setSpacing(10)
@@ -212,7 +214,7 @@ class PitWallWindow(QMainWindow):
         if bool((self.app.get_public_settings().get("ui") or {}).get("show_discord_card", True)):
             QTimer.singleShot(350, self._maybe_show_discord_welcome)
 
-        if bool((self.app.get_public_settings().get("ui") or {}).get("auto_check_updates", True)):
+        if bool((self.app.get_public_settings().get("ui") or {}).get("auto_check_updates", False)):
             QTimer.singleShot(2500, self._check_updates_async)
 
     def _make_panel(self, title: str) -> tuple[QFrame, QVBoxLayout]:
@@ -365,7 +367,7 @@ class PitWallWindow(QMainWindow):
         lay.setSpacing(10)
         lbl = QLabel(
             f"⚠ ALERTA DE INTEGRIDADE: {self._integrity_status.detail} "
-            "Baixe somente do GitHub oficial (ErikPervious/apex-ai)."
+            f"Baixe somente do GitHub oficial ({GITHUB_REPO_SLUG})."
         )
         lbl.setWordWrap(True)
         lbl.setStyleSheet("color: #fecaca; font-size: 11.5px; font-weight: 800; border: none; background: transparent;")

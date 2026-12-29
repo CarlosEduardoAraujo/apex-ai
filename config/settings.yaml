@@ -96,3 +96,5 @@ overlays:
 obs:
   enabled: true
   port: 4747
+ui:
+  auto_check_updates: false
