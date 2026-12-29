@@ -107,6 +107,8 @@ class PitController:
 
     def set_fuel(self, liters: float, *, announce: bool | None = None) -> PitCommandRecord:
         """Define a quantidade de combustivel a abastecer em litros (inteiro)."""
+        if not math.isfinite(liters):
+            raise ValueError(f"Quantidade de combustível inválida: {liters!r}")
         clamped = max(0, min(200, int(math.ceil(liters))))
         if clamped == 0:
             rec = self.clear_fuel()

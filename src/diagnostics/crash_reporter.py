@@ -20,14 +20,20 @@ YOUTUBE_CHANNEL_URL = "https://www.youtube.com/@PerviousEight47"
 
 _MAX_URL_BODY_CHARS = 2400
 _USER_PATH_RE = re.compile(r"([A-Za-z]:[\\/]+Users[\\/]+)([^\\/\s\"']+)", re.IGNORECASE)
+_POSIX_HOME_RE = re.compile(r"(/(?:home|Users)/)([^/\s\"']+)")
 _API_KEY_RE = re.compile(r"AIza[0-9A-Za-z\-_]{20,}")
+_BEARER_RE = re.compile(r"(Bearer\s+)([A-Za-z0-9\-._~+/]+=*)", re.IGNORECASE)
+_QUERY_KEY_RE = re.compile(r"([?&](?:api_?key|key|token)=)([^&\s\"']+)", re.IGNORECASE)
 _ENV_KEY_RE = re.compile(r"(GEMINI_API_KEY\s*=\s*)([^\s\"']+)", re.IGNORECASE)
 
 
 def sanitize_text(text: str) -> str:
     """Remove nome de usuario local e possiveis chaves de API antes de gerar relatorios/URLs."""
     clean = _USER_PATH_RE.sub(r"\1<USER>", text)
+    clean = _POSIX_HOME_RE.sub(r"\1<USER>", clean)
     clean = _API_KEY_RE.sub("[REDACTED_KEY]", clean)
+    clean = _BEARER_RE.sub(r"\1[REDACTED]", clean)
+    clean = _QUERY_KEY_RE.sub(r"\1[REDACTED]", clean)
     clean = _ENV_KEY_RE.sub(r"\1[REDACTED]", clean)
     return clean
 
@@ -127,7 +133,7 @@ def build_crash_report(
     if log_dir is not None:
         try:
             log_dir.mkdir(parents=True, exist_ok=True)
-            saved_path = log_dir / f"crash_{now.strftime('%Y%m%d_%H%M%S')}.log"
+            saved_path = log_dir / f"crash_{now.strftime('%Y%m%d_%H%M%S_%f')}.log"
             saved_path.write_text(
                 f"Apex AI Crash Report ({ts_iso})\n"
                 f"Context: {context} | Mode: {mode or 'n/a'} | OS: {os_info} | Python: {py_info}\n"
