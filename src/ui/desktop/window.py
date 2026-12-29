@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import deque
+import copy
 from datetime import datetime
 import sys
 import threading
@@ -1087,7 +1088,7 @@ class PitWallWindow(QMainWindow):
 
     def _on_overlays_config_updated(self, ov_cfg: dict) -> None:
         # Pode ser chamado de thread de voz/IA -> redireciona com seguranca para a thread Qt
-        self._overlays_updated_signal.emit(dict(ov_cfg))
+        self._overlays_updated_signal.emit(copy.deepcopy(ov_cfg))
 
     def _apply_overlays_on_ui_thread(self, ov_cfg: dict) -> None:
         self.overlays.apply_config(ov_cfg)
@@ -1119,18 +1120,25 @@ class PitWallWindow(QMainWindow):
         if not isinstance(report, CrashReport) or self._showing_crash_dialog:
             return
         self._showing_crash_dialog = True
+        dlg = None
         try:
             dlg = CrashReportDialog(report, parent=self)
             dlg.exec()
         finally:
+            if dlg is not None:
+                dlg.deleteLater()
             self._showing_crash_dialog = False
 
     def _maybe_show_discord_welcome(self) -> None:
         if not self.isVisible():
             return
         dlg = DiscordWelcomeDialog(parent=self)
-        dlg.exec()
-        if dlg.dont_show_again:
+        try:
+            dlg.exec()
+            dont_show = dlg.dont_show_again
+        finally:
+            dlg.deleteLater()
+        if dont_show:
             self.app.apply_settings_update({"ui": {"show_discord_card": False}, "_silent": True})
 
     def _refresh_embedded_inputs(self) -> None:
@@ -1159,7 +1167,10 @@ class PitWallWindow(QMainWindow):
     def _open_settings(self, _checked: bool = False, *, focus_api_key: bool = False) -> None:
         was_configured = self.app.strategist.is_configured
         dlg = SettingsDialog(self.app, parent=self, focus_api_key=focus_api_key)
-        dlg.exec()
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
         if was_configured and not self.app.strategist.is_configured:
             self._offline_banner_dismissed = False
         self._sync_ai_banner()
@@ -1172,14 +1183,20 @@ class PitWallWindow(QMainWindow):
             integrity_status=self._integrity_status,
             parent=self,
         )
-        dlg.exec()
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
         self._sync_ai_banner()
 
     def _check_updates_async(self) -> None:
         def _worker() -> None:
             res = check_for_updates()
             if res.update_available and res.release is not None:
-                self._update_available_signal.emit(res.release)
+                try:
+                    self._update_available_signal.emit(res.release)
+                except RuntimeError:
+                    pass
 
         threading.Thread(target=_worker, name="UpdateCheck", daemon=True).start()
 
@@ -1190,7 +1207,10 @@ class PitWallWindow(QMainWindow):
         def _worker() -> None:
             msg = self._check_updates_manual()
             self.app._add_feed("pit", "UPDATE", msg)
-            self._version_pill_done_signal.emit()
+            try:
+                self._version_pill_done_signal.emit()
+            except RuntimeError:
+                pass
 
         threading.Thread(target=_worker, name="ManualUpdateCheck", daemon=True).start()
 
@@ -1203,19 +1223,29 @@ class PitWallWindow(QMainWindow):
         if res.error:
             return f"⚠ {res.error}"
         if res.update_available and res.release is not None:
-            self._update_available_signal.emit(res.release)
+            try:
+                self._update_available_signal.emit(res.release)
+            except RuntimeError:
+                pass
             return f"Nova versão v{res.release.version} encontrada!"
         return f"✓ Você já está na versão mais recente (v{res.current_version})."
 
     def _show_update_dialog_on_ui_thread(self, release_obj: object) -> None:
-        if not isinstance(release_obj, ReleaseInfo):
+        if not isinstance(release_obj, ReleaseInfo) or getattr(self, "_showing_update_dialog", False):
             return
-        dlg = UpdateDialog(
-            release_obj,
-            on_ready_to_restart=self._close_for_update,
-            parent=self if self.isVisible() else None,
-        )
-        dlg.exec()
+        self._showing_update_dialog = True
+        dlg = None
+        try:
+            dlg = UpdateDialog(
+                release_obj,
+                on_ready_to_restart=self._close_for_update,
+                parent=self if self.isVisible() else None,
+            )
+            dlg.exec()
+        finally:
+            if dlg is not None:
+                dlg.deleteLater()
+            self._showing_update_dialog = False
 
     def _close_for_update(self) -> None:
         self._force_quit = True
@@ -1520,9 +1550,11 @@ class PitWallWindow(QMainWindow):
             if voice.mode == "ptt":
                 v_status = f"ENG AUDIO FEED · PTT PRONTO ({format_ptt_binding(self.app.ptt.binding).upper()})"
             elif voice.mode == "both":
-                v_status = f"ENG AUDIO FEED · '{voice.wake_words[0].upper()}' + PTT ({format_ptt_binding(self.app.ptt.binding).upper()})"
+                wake_lbl = voice.wake_words[0].upper() if voice.wake_words else "APEX"
+                v_status = f"ENG AUDIO FEED · '{wake_lbl}' + PTT ({format_ptt_binding(self.app.ptt.binding).upper()})"
             else:
-                v_status = f"ENG AUDIO FEED · OUVINDO '{voice.wake_words[0].upper()}'"
+                wake_lbl = voice.wake_words[0].upper() if voice.wake_words else "APEX"
+                v_status = f"ENG AUDIO FEED · OUVINDO '{wake_lbl}'"
         else:
             v_status = "ENG AUDIO FEED · MICROFONE PAUSADO"
         self._waveform.push_level(rms=max(rms, 0.35 if (is_conn and voice and voice.is_ptt_active) else rms), speaking=speaking, status_text=v_status)
@@ -1611,13 +1643,17 @@ class PitWallWindow(QMainWindow):
                 self._bar_behind.set_delta(0.0)
 
             extras = [r for r in state.rivals if r.position > state.player_position + 1][:2]
+            def _short_name(name: str) -> str:
+                parts = name.split()
+                return parts[-1].upper() if parts else "--"
+
             self._lbl_extra_1.setText(
-                f"P{extras[0].position} {extras[0].driver_name.split()[-1].upper()}  +{abs(extras[0].gap_to_player_sec or 0):.2f}s"
+                f"P{extras[0].position} {_short_name(extras[0].driver_name)}  +{abs(extras[0].gap_to_player_sec or 0):.2f}s"
                 if len(extras) >= 1
                 else "P--  --"
             )
             self._lbl_extra_2.setText(
-                f"P{extras[1].position} {extras[1].driver_name.split()[-1].upper()}  +{abs(extras[1].gap_to_player_sec or 0):.2f}s"
+                f"P{extras[1].position} {_short_name(extras[1].driver_name)}  +{abs(extras[1].gap_to_player_sec or 0):.2f}s"
                 if len(extras) >= 2
                 else "P--  --"
             )

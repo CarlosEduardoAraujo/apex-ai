@@ -136,24 +136,38 @@ def _download_file(
     dest: Path,
     *,
     timeout: float = 60.0,
+    max_bytes: int = 512 * 1024 * 1024,
     on_progress: Callable[[int, int], None] | None = None,
 ) -> Path:
     if not is_trusted_download_url(url):
         raise ValueError(f"URL de download não autorizada: {url}")
     dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp_dest = dest.with_name(f".{dest.name}.part")
     req = urllib.request.Request(url, headers={"User-Agent": f"{APP_NAME}/{__version__}"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        total = int(resp.headers.get("Content-Length") or 0)
-        downloaded = 0
-        with dest.open("wb") as fh:
-            while True:
-                chunk = resp.read(65536)
-                if not chunk:
-                    break
-                fh.write(chunk)
-                downloaded += len(chunk)
-                if on_progress is not None:
-                    on_progress(downloaded, total)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            final_url = resp.geturl()
+            if final_url and not is_trusted_download_url(final_url):
+                raise ValueError(f"Redirect para URL não autorizada bloqueado: {final_url}")
+            total = int(resp.headers.get("Content-Length") or 0)
+            if total > max_bytes:
+                raise RuntimeError(f"Download bloqueado: tamanho excede limite ({total} bytes).")
+            downloaded = 0
+            with tmp_dest.open("wb") as fh:
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    downloaded += len(chunk)
+                    if downloaded > max_bytes:
+                        raise RuntimeError("Download bloqueado: arquivo excedeu o tamanho máximo permitido.")
+                    fh.write(chunk)
+                    if on_progress is not None:
+                        on_progress(downloaded, total)
+        tmp_dest.replace(dest)
+    except Exception:
+        tmp_dest.unlink(missing_ok=True)
+        raise
     return dest
 
 
@@ -173,33 +187,64 @@ def download_and_verify_update(
             "Atualização bloqueada por segurança: arquivo 'release_manifest.json' assinado não encontrado."
         )
 
-    out_dir = dest_dir or (Path(tempfile.gettempdir()) / "ApexAI_Update" / release.version)
+    safe_ver = Path(release.version).name.strip()
+    if not safe_ver or safe_ver in (".", "..") or safe_ver != release.version.strip():
+        raise RuntimeError(f"Versão inválida para download: {release.version!r}")
+    out_dir = (dest_dir or (Path(tempfile.gettempdir()) / "ApexAI_Update" / safe_ver)).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
     if on_stage:
         on_stage("Baixando manifesto assinado de integridade...")
-    manifest_path = _download_file(release.manifest_url, out_dir / "release_manifest.json", timeout=15.0)
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest_path = _download_file(release.manifest_url, out_dir / "release_manifest.json", timeout=15.0, max_bytes=1024 * 1024)
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        manifest_path.unlink(missing_ok=True)
+        raise RuntimeError(f"Manifesto de atualização inválido: {exc}") from exc
 
     sig_ok, sig_msg = verify_manifest_signature(manifest, public_key_b64=public_key_b64)
     if not sig_ok:
         manifest_path.unlink(missing_ok=True)
         raise RuntimeError(f"Atualização BLOQUEADA: {sig_msg}")
 
+    if str(manifest.get("app") or "").strip() not in ("", "Apex AI"):
+        manifest_path.unlink(missing_ok=True)
+        raise RuntimeError("Atualização BLOQUEADA: manifesto não pertence ao Apex AI.")
+
     manifest_ver = str(manifest.get("version") or "").lstrip("vV")
     if parse_semver(manifest_ver) != parse_semver(release.version):
         raise RuntimeError(
             f"Versão divergente no manifesto assinado ({manifest_ver} != {release.version})."
+        )
+    if not is_newer_version(manifest_ver, __version__):
+        raise RuntimeError(
+            f"Atualização BLOQUEADA (downgrade): v{manifest_ver} não é mais recente que v{__version__}."
         )
 
     expected_sha = str(manifest.get("installer_sha256") or "")
     if len(expected_sha) != 64:
         raise RuntimeError("Manifesto assinado não contém SHA-256 válido do instalador.")
 
+    safe_name = Path(release.installer_name).name.strip()
+    if not safe_name or safe_name in (".", "..") or safe_name != release.installer_name.strip():
+        raise RuntimeError(f"Nome de instalador inválido: {release.installer_name!r}")
+    manifest_fname = str(manifest.get("installer_filename") or "").strip()
+    if manifest_fname and manifest_fname != safe_name:
+        raise RuntimeError(
+            f"Nome de instalador divergente do manifesto assinado ({safe_name} != {manifest_fname})."
+        )
+    installer_path = (out_dir / safe_name).resolve()
+    if not installer_path.is_relative_to(out_dir):
+        raise RuntimeError(f"Caminho de instalador fora do diretório esperado: {release.installer_name!r}")
+
     if on_stage:
-        on_stage(f"Baixando {release.installer_name}...")
-    installer_path = out_dir / release.installer_name
+        on_stage(f"Baixando {safe_name}...")
     _download_file(release.installer_url, installer_path, timeout=180.0, on_progress=on_progress)
+
+    expected_size = int(manifest.get("installer_size_bytes") or 0)
+    if expected_size > 0 and installer_path.stat().st_size != expected_size:
+        installer_path.unlink(missing_ok=True)
+        raise RuntimeError("Tamanho do instalador baixado diverge do manifesto assinado.")
 
     if on_stage:
         on_stage("Verificando integridade criptográfica (SHA-256 + Ed25519)...")

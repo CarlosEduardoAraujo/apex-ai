@@ -176,16 +176,35 @@ class EdgeTTSClient(BaseTTSClient):
                 chunks.append(chunk["data"])
         return b"".join(chunks)
 
+    def close(self) -> None:
+        """Encerra connector HTTP e event loop em background."""
+        with self._loop_lock:
+            loop = self._loop
+            connector = self._connector
+            thread = self._loop_thread
+            self._loop = None
+            self._connector = None
+            self._loop_thread = None
+        if loop is not None and loop.is_running():
+            if connector is not None and not getattr(connector, "closed", True):
+                try:
+                    asyncio.run_coroutine_threadsafe(connector.close(), loop).result(timeout=2.0)
+                except Exception:
+                    pass
+            loop.call_soon_threadsafe(loop.stop)
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=2.0)
+
     def _decode_mp3_to_pcm(self, mp3_bytes: bytes) -> bytes:
         assert av is not None
         if not mp3_bytes:
             raise RuntimeError("Edge TTS retornou audio vazio.")
-        container = av.open(io.BytesIO(mp3_bytes), format="mp3")
         resampler = av.AudioResampler(format="s16", layout="mono", rate=self.sample_rate)
         pcm_parts: list[bytes] = []
-        for frame in container.decode(audio=0):
-            for rframe in resampler.resample(frame):
-                pcm_parts.append(rframe.to_ndarray().tobytes())
+        with av.open(io.BytesIO(mp3_bytes), format="mp3") as container:
+            for frame in container.decode(audio=0):
+                for rframe in resampler.resample(frame):
+                    pcm_parts.append(rframe.to_ndarray().tobytes())
         return b"".join(pcm_parts)
 
     def synthesize_pcm(self, text: str) -> bytes:
@@ -202,7 +221,11 @@ class EdgeTTSClient(BaseTTSClient):
 
         loop = self._ensure_loop()
         fut = asyncio.run_coroutine_threadsafe(self._fetch_mp3(norm_text), loop)
-        mp3_bytes = fut.result(timeout=20.0)
+        try:
+            mp3_bytes = fut.result(timeout=20.0)
+        except Exception:
+            fut.cancel()
+            raise
         pcm = self._decode_mp3_to_pcm(mp3_bytes)
 
         if self._cache_max_entries > 0 and pcm:

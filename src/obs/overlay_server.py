@@ -257,8 +257,20 @@ const LIC_PALETTE = {{
 const TIRE_MAP = {{
   S: ['#ef4444','S'], M: ['#facc15','M'], H: ['#f3f4f6','H'], W: ['#38bdf8','W'], D: ['#ef4444','S']
 }};
+function escapeHtml(val) {{
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}}
+function safeLogoName(name) {{
+  const s = String(name || '');
+  return /^[a-zA-Z0-9._-]+$/.test(s) ? encodeURIComponent(s) : '';
+}}
 function flagSvg(cc) {{
-  const c = (cc || 'IR').toUpperCase();
+  const c = String(cc || 'IR').toUpperCase();
   if (c === 'BR') return `<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#009c3b"/><polygon points="12,2 21,8 12,14 3,8" fill="#ffdf00"/><circle cx="12" cy="8" r="3.8" fill="#002776"/><line x1="8.8" y1="7.7" x2="15.2" y2="8.5" stroke="#fff" stroke-width="1"/></svg>`;
   if (c === 'US') return `<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#fff"/><g fill="#b22234"><rect y="0" width="24" height="2.3"/><rect y="4.6" width="24" height="2.3"/><rect y="9.2" width="24" height="2.3"/><rect y="13.8" width="24" height="2.3"/></g><rect width="10.5" height="9" fill="#0a3161"/></svg>`;
   if (c === 'DE') return `<svg viewBox="0 0 24 16"><rect width="24" height="5.3" fill="#111"/><rect y="5.3" width="24" height="5.4" fill="#d00"/><rect y="10.7" width="24" height="5.3" fill="#ffce00"/></svg>`;
@@ -272,7 +284,8 @@ function flagSvg(cc) {{
   if (c === 'PT') return `<svg viewBox="0 0 24 16"><rect width="9.5" height="16" fill="#006600"/><rect x="9.5" width="14.5" height="16" fill="#ff0000"/><circle cx="9.5" cy="8" r="2.8" fill="#ff0"/></svg>`;
   if (c === 'NL') return `<svg viewBox="0 0 24 16"><rect width="24" height="5.3" fill="#ae1c28"/><rect y="5.3" width="24" height="5.4" fill="#fff"/><rect y="10.7" width="24" height="5.3" fill="#21468b"/></svg>`;
   if (c === 'AU' || c === 'NZ') return `<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#00247d"/><rect width="10" height="8" fill="#012169"/><path d="M5,0 V8 M0,4 H10" stroke="#fff" stroke-width="2"/><path d="M5,0 V8 M0,4 H10" stroke="#c8102e" stroke-width="1"/></svg>`;
-  return `<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#1e293b"/><text x="12" y="11" fill="#cbd5e1" font-size="8" font-weight="700" text-anchor="middle">${{c.slice(0,2)}}</text></svg>`;
+  const label = escapeHtml(c.replace(/[^A-Z0-9]/g, '').slice(0, 2) || 'IR');
+  return `<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#1e293b"/><text x="12" y="11" fill="#cbd5e1" font-size="8" font-weight="700" text-anchor="middle">${{label}}</text></svg>`;
 }}
 function licPillHtml(r) {{
   const [bg, brd, fg] = LIC_PALETTE[r.lic_letter] || LIC_PALETTE.R;
@@ -281,14 +294,15 @@ function licPillHtml(r) {{
     dTxt = r.ir_delta >= 0 ? `+${{r.ir_delta}}` : `${{r.ir_delta}}`;
     dCol = r.ir_delta > 0 ? '#86efac' : (r.ir_delta < 0 ? '#fca5a5' : fg);
   }}
-  return `<div class="pill" style="background:${{bg}};border-color:${{brd}};color:${{fg}}"><span>${{r.lic_str}}</span><span>${{r.ir_k}}</span><span style="color:${{dCol}}">${{dTxt}}</span></div>`;
+  return `<div class="pill" style="background:${{bg}};border-color:${{brd}};color:${{fg}}"><span>${{escapeHtml(r.lic_str)}}</span><span>${{escapeHtml(r.ir_k)}}</span><span style="color:${{dCol}}">${{escapeHtml(dTxt)}}</span></div>`;
 }}
 function tireBadgeHtml(tire) {{
   const [col, ch] = TIRE_MAP[tire] || TIRE_MAP.S;
   return `<span class="tire" style="border-color:${{col}};color:${{col}}">${{ch}}</span>`;
 }}
 function logoHtml(r) {{
-  return r.logo ? `<img class="logo" src="${{ASSET_BASE}}/car_logos/${{r.logo}}" alt=""/>` : `<span class="logo"></span>`;
+  const safe = safeLogoName(r.logo);
+  return safe ? `<img class="logo" src="${{ASSET_BASE}}/car_logos/${{safe}}" alt=""/>` : `<span class="logo"></span>`;
 }}
 const PREVIEW = new URLSearchParams(location.search).get('preview') === '1';
 const STATE_URL = `${{API_BASE}}/api/state${{PREVIEW ? '?preview=1' : ''}}`;
@@ -313,11 +327,17 @@ function startLoop(onState, onDisconnect, liveMs, retryMs = 350) {{
     const st = await fetchState(alive ? 450 : 500);
     if (st) {{
       alive = true;
-      onState(st);
+      try {{
+        onState(st);
+      }} catch (_err) {{
+        // Keep polling even if a partial/malformed frame triggers a render error
+      }}
       setTimeout(step, liveMs);
     }} else {{
       alive = false;
-      onDisconnect();
+      try {{
+        onDisconnect();
+      }} catch (_err) {{}}
       setTimeout(step, retryMs);
     }}
   }}
@@ -384,23 +404,23 @@ function renderState(st) {{
   const player = st.standings.find(r => r.is_player);
   const pLast = player?.last_sec;
   const rows = selectRows(st.standings, 10);
-  let html = `<div class="top"><span>${{st.session_type}}</span><span>${{lapTxt}}</span><span>${{st.time_str}}</span></div>`;
-  html += `<div class="cls"><span class="cls-tag">${{clsName}}</span><span class="cls-meta"><span class="sof-box">SOF</span><span>${{st.sof_k}}</span><span>· ${{st.total_cars}}</span></span><div class="hdr-cols"><span style="width:42px">GAP</span><span style="width:64px">LAST</span><span style="width:44px">DELTA</span><span style="width:44px">STINT</span></div></div>`;
+  let html = `<div class="top"><span>${{escapeHtml(st.session_type)}}</span><span>${{escapeHtml(lapTxt)}}</span><span>${{escapeHtml(st.time_str)}}</span></div>`;
+  html += `<div class="cls"><span class="cls-tag">${{escapeHtml(clsName)}}</span><span class="cls-meta"><span class="sof-box">SOF</span><span>${{escapeHtml(st.sof_k)}}</span><span>· ${{escapeHtml(st.total_cars)}}</span></span><div class="hdr-cols"><span style="width:42px">GAP</span><span style="width:64px">LAST</span><span style="width:44px">DELTA</span><span style="width:44px">STINT</span></div></div>`;
   let ri = 0;
   for (const r of rows) {{
     if (r.sep) {{ html += `<div class="sep">· · ·</div>`; continue; }}
     const cls = r.is_player ? 'player' : (ri % 2 === 0 ? 'even' : 'odd');
     ri++;
-    const chg = r.pos_delta > 0 ? `<span class="c-chg chg-up">▲${{r.pos_delta}}</span>` : (r.pos_delta < 0 ? `<span class="c-chg chg-dn">▼${{Math.abs(r.pos_delta)}}</span>` : `<span class="c-chg"></span>`);
-    const gap = r.pos === 1 ? `L${{r.lap || st.lap}}` : (r.gap_leader !== null ? r.gap_leader.toFixed(1) : '-');
+    const chg = r.pos_delta > 0 ? `<span class="c-chg chg-up">▲${{escapeHtml(r.pos_delta)}}</span>` : (r.pos_delta < 0 ? `<span class="c-chg chg-dn">▼${{escapeHtml(Math.abs(r.pos_delta))}}</span>` : `<span class="c-chg"></span>`);
+    const gap = r.pos === 1 ? `L${{escapeHtml(r.lap || st.lap)}}` : (r.gap_leader !== null && r.gap_leader !== undefined ? Number(r.gap_leader).toFixed(1) : '-');
     let dHtml = '';
     if (!r.is_player && pLast && r.last_sec) {{
       const diff = r.last_sec - pLast;
       const dc = diff >= 0 ? '#4ade80' : '#f87171';
       dHtml = `<span style="color:${{dc}}">${{diff >= 0 ? '+' : ''}}${{diff.toFixed(1)}}</span>`;
     }}
-    const stint = r.towing ? `<span style="background:#7f1d1d;color:#fecaca;padding:0 3px;border-radius:2px;font-size:10px">TOW</span>` : (r.in_pit ? `<span style="background:#78350f;color:#fde68a;padding:0 3px;border-radius:2px;font-size:10px">PIT</span>` : `${{tireBadgeHtml(r.tire)}}<span>L${{r.stint}}</span>`);
-    html += `<div class="row ${{cls}}"><span class="c-pos">${{r.pos}}</span>${{chg}}<span class="c-num">#${{r.num}}</span><span class="c-flg">${{flagSvg(r.cc)}}</span><span class="c-name">${{r.name}}</span>${{logoHtml(r)}}${{licPillHtml(r)}}<span class="c-gap">${{gap}}</span><span class="c-last">${{r.last}}</span><span class="c-delta">${{dHtml}}</span><span class="c-stint">${{stint}}</span></div>`;
+    const stint = r.towing ? `<span style="background:#7f1d1d;color:#fecaca;padding:0 3px;border-radius:2px;font-size:10px">TOW</span>` : (r.in_pit ? `<span style="background:#78350f;color:#fde68a;padding:0 3px;border-radius:2px;font-size:10px">PIT</span>` : `${{tireBadgeHtml(r.tire)}}<span>L${{escapeHtml(r.stint)}}</span>`);
+    html += `<div class="row ${{cls}}"><span class="c-pos">${{escapeHtml(r.pos)}}</span>${{chg}}<span class="c-num">#${{escapeHtml(r.num)}}</span><span class="c-flg">${{flagSvg(r.cc)}}</span><span class="c-name">${{escapeHtml(r.name)}}</span>${{logoHtml(r)}}${{licPillHtml(r)}}<span class="c-gap">${{gap}}</span><span class="c-last">${{escapeHtml(r.last)}}</span><span class="c-delta">${{dHtml}}</span><span class="c-stint">${{stint}}</span></div>`;
   }}
   root.innerHTML = html;
 }}
@@ -445,15 +465,15 @@ function renderState(st) {{
   const pIdx = st.relative.findIndex(r => r.is_player);
   const center = pIdx >= 0 ? pIdx : Math.floor(st.relative.length / 2);
   const win = st.relative.slice(Math.max(0, center - 4), Math.min(st.relative.length, center + 5));
-  let html = `<div class="hdr"><span>PISTA ${{st.track_temp_c}}°C</span><span>SOF ${{st.sof_k}}</span><span>×${{st.inc}}/${{incLim}}</span><span>${{hhmm}}</span></div>`;
+  let html = `<div class="hdr"><span>PISTA ${{escapeHtml(st.track_temp_c)}}°C</span><span>SOF ${{escapeHtml(st.sof_k)}}</span><span>×${{escapeHtml(st.inc)}}/${{escapeHtml(incLim)}}</span><span>${{hhmm}}</span></div>`;
   win.forEach((r, idx) => {{
     const cls = r.is_player ? 'player' : (idx % 2 === 0 ? 'even' : 'odd');
     const txtCol = r.is_player ? '#ffffff' : (r.in_pit ? '#9ca3af' : (r.lap_rel > 0 ? '#f87171' : (r.lap_rel < 0 ? '#60a5fa' : '#f8fafc')));
-    const gap = r.is_player ? '' : (r.gap_player !== null ? Math.abs(r.gap_player).toFixed(1) : '-');
-    html += `<div class="row ${{cls}}" style="color:${{txtCol}}"><span class="c-pos">${{r.pos}}</span><span class="c-num">#${{r.num}}</span><span class="c-flg">${{flagSvg(r.cc)}}</span><span class="c-name">${{r.name}}</span>${{logoHtml(r)}}${{licPillHtml(r)}}<span class="c-last">${{r.last}}</span><span class="c-tire">${{tireBadgeHtml(r.tire)}}</span><span class="c-gap">${{gap}}</span></div>`;
+    const gap = r.is_player ? '' : (r.gap_player !== null && r.gap_player !== undefined ? Math.abs(Number(r.gap_player)).toFixed(1) : '-');
+    html += `<div class="row ${{cls}}" style="color:${{txtCol}}"><span class="c-pos">${{escapeHtml(r.pos)}}</span><span class="c-num">#${{escapeHtml(r.num)}}</span><span class="c-flg">${{flagSvg(r.cc)}}</span><span class="c-name">${{escapeHtml(r.name)}}</span>${{logoHtml(r)}}${{licPillHtml(r)}}<span class="c-last">${{escapeHtml(r.last)}}</span><span class="c-tire">${{tireBadgeHtml(r.tire)}}</span><span class="c-gap">${{gap}}</span></div>`;
   }});
   const lapTxt = st.laps_total ? `Lap ${{st.lap}}/~${{st.laps_total}}` : `Lap ${{st.lap}}`;
-  html += `<div class="ftr"><span>${{st.session_type}}</span><span>· ${{st.total_cars}}</span><span>${{lapTxt}}</span><span>${{st.time_str}}</span></div>`;
+  html += `<div class="ftr"><span>${{escapeHtml(st.session_type)}}</span><span>· ${{escapeHtml(st.total_cars)}}</span><span>${{escapeHtml(lapTxt)}}</span><span>${{escapeHtml(st.time_str)}}</span></div>`;
   root.innerHTML = html;
 }}
 startLoop(renderState, hideOverlay, 200);
@@ -665,9 +685,10 @@ function renderState(st) {{
   const rightHtml = showR ? `${{twoR ? `<div class="bar sm ${{col}}"></div>` : ''}}<div class="bar ${{col}}"></div>` : '';
   let mid = '';
   if (st.rejoin_active || PREVIEW) {{
-    const rs = st.rejoin_active ? st.rejoin_status : 'caution';
+    const rawRs = st.rejoin_active ? String(st.rejoin_status || '').toLowerCase() : 'caution';
+    const rs = ['hold', 'caution', 'clear'].includes(rawRs) ? rawRs : 'caution';
     const lbl = rs === 'hold' ? 'HOLD' : (rs === 'caution' ? 'Caution' : 'Clear');
-    const gap = st.rejoin_gap_sec !== null ? st.rejoin_gap_sec.toFixed(1) : (PREVIEW ? '2.4' : '---');
+    const gap = st.rejoin_gap_sec !== null && st.rejoin_gap_sec !== undefined ? Number(st.rejoin_gap_sec).toFixed(1) : (PREVIEW ? '2.4' : '---');
     mid = `<div class="pill ${{rs}}"><span>${{lbl}}</span><span>${{gap}}</span></div>`;
   }}
   el.innerHTML = `<div class="side">${{leftHtml}}</div><div>${{mid}}</div><div class="side" style="justify-content:flex-end">${{rightHtml}}</div>`;
@@ -1118,10 +1139,17 @@ class OBSOverlayServer:
                 return
 
             def _write_cors_headers(self) -> None:
-                self.send_header("Access-Control-Allow-Origin", "*")
-                self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
-                self.send_header("Access-Control-Allow-Headers", "*")
-                self.send_header("Access-Control-Allow-Private-Network", "true")
+                origin = (self.headers.get("Origin") or "").strip()
+                allowed = (
+                    origin == "null"
+                    or origin.startswith("http://127.0.0.1")
+                    or origin.startswith("http://localhost")
+                )
+                if allowed:
+                    self.send_header("Access-Control-Allow-Origin", origin)
+                    self.send_header("Vary", "Origin")
+                    self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+                    self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
             def _send_bytes(self, body: bytes, content_type: str, status: int = HTTPStatus.OK) -> None:
                 try:

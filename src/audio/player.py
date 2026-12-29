@@ -125,19 +125,31 @@ class AudioPlayer:
                 winsound.PlaySound(None, 0)
             except Exception:
                 pass
-        self._queue.put(
-            _QueuedAudio(
-                priority=-999,
-                seq=next(self._seq),
-                key="__STOP__",
-                category="system",
-                cooldown_sec=0.0,
-                kind="stop",
+        worker = self._worker
+        if worker is not None and worker.is_alive():
+            self._queue.put(
+                _QueuedAudio(
+                    priority=-999,
+                    seq=next(self._seq),
+                    key="__STOP__",
+                    category="system",
+                    cooldown_sec=0.0,
+                    kind="stop",
+                )
             )
-        )
-        if self._worker is not None:
-            self._worker.join(timeout=timeout)
-            self._worker = None
+            worker.join(timeout=timeout)
+        self._worker = None
+        while True:
+            try:
+                item = self._queue.get_nowait()
+            except queue.Empty:
+                break
+            else:
+                with self._lock:
+                    self._pending_keys.discard(item.key)
+                self._queue.task_done()
+        with self._lock:
+            self._pending_keys.clear()
 
     def __enter__(self) -> AudioPlayer:
         self.start()
@@ -451,7 +463,8 @@ class AudioPlayer:
         resampled = self._resample_int16(audio, sample_rate, out_rate)
         if self._is_directsound_device(device):
             # PortAudio DirectSound nao bloqueia corretamente em Pa_WriteStream; usa play() serializado.
-            sd.play(resampled, samplerate=out_rate, device=device, blocking=True)
+            with PORTAUDIO_LOCK:
+                sd.play(resampled, samplerate=out_rate, device=device, blocking=True)
             return
 
         frames = np.ascontiguousarray(resampled.reshape(-1, channels), dtype=np.int16)

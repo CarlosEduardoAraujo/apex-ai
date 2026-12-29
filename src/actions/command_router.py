@@ -242,12 +242,19 @@ class CommandRouter:
         if any(p in norm for p in ("fast repair", "reparo rapido", "conserto rapido", "conserta o carro")):
             actions.append(CommandAction("fast_repair"))
 
+        is_question = "?" in text or bool(re.match(r"^(?:sera que|devo|posso|preciso|vale a pena|quando|qual|como|quanto)\b", norm))
+        is_negated_box = bool(
+            re.search(
+                r"\bnao\s+(?:vou|quero|irei|entro|entrando|vamos|preciso|devo)\s+(?:entrar\s+no[s]?\s+box|ir\s+pro\s+box|box|pit)\b",
+                norm,
+            )
+        )
         m_chat = re.search(r"(?:macro|chat)\s*(?:numero\s*)?(\d{1,2})\b", norm)
-        if m_chat:
+        if m_chat and not is_question:
             macro_id = int(m_chat.group(1))
             if 1 <= macro_id <= 15:
                 actions.append(CommandAction("send_chat_macro", {"macro_index": macro_id}))
-        elif any(
+        elif not is_question and not is_negated_box and any(
             p in norm
             for p in (
                 "box nessa volta",
@@ -286,13 +293,19 @@ class CommandRouter:
             actions.insert(0, CommandAction("clear_all"))
 
         # Comandos diretos de Overlays do Monitor 1 (ocultar/mostrar/travar/destravar)
-        overlay_actions = CommandRouter._parse_overlay_actions(norm)
-        actions.extend(overlay_actions)
+        if not is_question:
+            overlay_actions = CommandRouter._parse_overlay_actions(norm)
+            actions.extend(overlay_actions)
 
         return actions
 
     @staticmethod
     def _parse_overlay_actions(norm: str) -> list[CommandAction]:
+        if re.search(
+            r"\bnao\s+(?:oculta|ocultar|esconde|esconder|desativa|desativar|desliga|desligar|fecha|fechar|tira|tirar|remove|remover|desabilita|desabilitar|ativa|ativar|liga|ligar|mostra|mostrar|exibe|exibir|abre|abrir|coloca|colocar|habilita|habilitar|trava|travar|destrava|destravar)\b",
+            norm,
+        ):
+            return []
         # Tolerancia a erros comuns do Google STT pt-BR para "overlay(s)" ("overland", "uber(s)")
         has_overlay_word = bool(
             re.search(r"\b(overlay|overlays|overland|overlands|uber|ubers)\b", norm)
@@ -456,100 +469,93 @@ class CommandRouter:
     ) -> list[str]:
         """Executa apenas acoes ja validadas no PitController e/ou OverlayManager."""
         executed: list[str] = []
-        prev_announce = pit._announce_confirmations if pit is not None else False
-        if pit is not None:
-            pit._announce_confirmations = False
-        try:
-            for act in actions:
-                if act.name == "set_overlay":
-                    if overlay_handler is None:
-                        continue
-                    target = str(act.params.get("target", "all"))
-                    enabled = bool(act.params.get("enabled", True))
-                    if target == "all":
-                        patch = {oid: {"enabled": enabled} for oid in VALID_OVERLAY_IDS}
-                    else:
-                        patch = {target: {"enabled": enabled}}
-                    overlay_handler(patch)
-                    lbl = OVERLAY_LABELS.get(target, target)
-                    verb = "ativado" if enabled else "ocultado"
-                    if target == "all":
-                        verb = "ativados" if enabled else "ocultados"
-                    executed.append(f"{lbl} {verb}")
+        for act in actions:
+            if act.name == "set_overlay":
+                if overlay_handler is None:
                     continue
-                if act.name == "set_overlays_locked":
-                    if overlay_handler is None:
-                        continue
-                    locked = bool(act.params.get("locked", True))
-                    overlay_handler({"locked": locked})
-                    executed.append("overlays travados" if locked else "overlays destravados para arrastar")
+                target = str(act.params.get("target", "all"))
+                enabled = bool(act.params.get("enabled", True))
+                if target == "all":
+                    patch = {oid: {"enabled": enabled} for oid in VALID_OVERLAY_IDS}
+                else:
+                    patch = {target: {"enabled": enabled}}
+                overlay_handler(patch)
+                lbl = OVERLAY_LABELS.get(target, target)
+                verb = "ativado" if enabled else "ocultado"
+                if target == "all":
+                    verb = "ativados" if enabled else "ocultados"
+                executed.append(f"{lbl} {verb}")
+                continue
+            if act.name == "set_overlays_locked":
+                if overlay_handler is None:
                     continue
-                if pit is None:
-                    continue
-                if act.name == "clear_all":
-                    pit.clear_all()
-                    executed.append("serviços de box limpos")
-                elif act.name == "clear_fuel":
-                    pit.clear_fuel()
-                    executed.append("abastecimento desmarcado")
-                elif act.name == "set_fuel":
-                    liters = float(act.params["liters"])
-                    max_cap = min(150.0, float(state.fuel.max_capacity_l)) if state.fuel.max_capacity_l else 150.0
-                    if liters > max_cap:
-                        liters = max_cap
-                        pit.set_fuel(liters)
-                        executed.append(f"{int(round(liters))} litros (limitado à capacidade máxima do tanque)")
-                    elif liters < 0.0:
-                        executed.append("valor de combustível inválido ignorado")
-                    else:
-                        pit.set_fuel(liters)
-                        executed.append(f"{int(round(liters))} litros de combustível")
-                elif act.name == "set_fuel_auto":
-                    liters = pit.set_fuel_to_finish(state)
-                    if liters is not None:
-                        executed.append(f"{liters:.0f} litros calculados até o fim")
-                    else:
-                        executed.append("combustível ainda sem média para cálculo automático")
-                elif act.name == "set_tire_compound":
-                    comp = str(act.params.get("compound", "dry")).lower()
-                    pit.set_tire_compound(comp)
-                    comp_lbl = "pneu de pista seca (Dry)" if comp == "dry" else ("pneu de chuva (Wet)" if comp == "wet" else f"composto {comp}")
-                    executed.append(f"composto selecionado: {comp_lbl}")
-                elif act.name == "clear_tires":
-                    pit.clear_tires()
-                    executed.append("troca de pneus desmarcada")
-                elif act.name == "change_tires":
-                    lf = bool(act.params.get("lf"))
-                    rf = bool(act.params.get("rf"))
-                    lr = bool(act.params.get("lr"))
-                    rr = bool(act.params.get("rr"))
-                    pit.change_tires(lf=lf, rf=rf, lr=lr, rr=rr)
-                    if lf and rf and lr and rr:
-                        executed.append("troca dos quatro pneus")
-                    elif lf and rf and not lr and not rr:
-                        executed.append("troca dos pneus dianteiros")
-                    elif lr and rr and not lf and not rf:
-                        executed.append("troca dos pneus traseiros")
-                    elif lf and lr and not rf and not rr:
-                        executed.append("troca dos pneus esquerdos")
-                    elif rf and rr and not lf and not lr:
-                        executed.append("troca dos pneus direitos")
-                    else:
-                        wheels = [w for w, on in (("LF", lf), ("RF", rf), ("LR", lr), ("RR", rr)) if on]
-                        executed.append(f"troca de pneus {', '.join(wheels)}" if wheels else "pneus desmarcados")
-                elif act.name == "tearoff_windshield":
-                    pit.tearoff_windshield()
-                    executed.append("limpeza de para-brisa")
-                elif act.name == "fast_repair":
-                    pit.fast_repair()
-                    executed.append("reparo rápido ativado")
-                elif act.name == "send_chat_macro":
-                    idx = int(act.params["macro_index"])
-                    pit.send_chat_macro(idx)
-                    executed.append(f"macro de chat {idx} enviada")
-        finally:
-            if pit is not None:
-                pit._announce_confirmations = prev_announce
+                locked = bool(act.params.get("locked", True))
+                overlay_handler({"locked": locked})
+                executed.append("overlays travados" if locked else "overlays destravados para arrastar")
+                continue
+            if pit is None:
+                continue
+            if act.name == "clear_all":
+                pit.clear_all(announce=False)
+                executed.append("serviços de box limpos")
+            elif act.name == "clear_fuel":
+                pit.clear_fuel()
+                executed.append("abastecimento desmarcado")
+            elif act.name == "set_fuel":
+                liters = float(act.params["liters"])
+                max_cap = min(150.0, float(state.fuel.max_capacity_l)) if state.fuel.max_capacity_l else 150.0
+                if liters > max_cap:
+                    liters = max_cap
+                    pit.set_fuel(liters, announce=False)
+                    executed.append(f"{int(round(liters))} litros (limitado à capacidade máxima do tanque)")
+                elif liters < 0.0:
+                    executed.append("valor de combustível inválido ignorado")
+                else:
+                    pit.set_fuel(liters, announce=False)
+                    executed.append(f"{int(round(liters))} litros de combustível")
+            elif act.name == "set_fuel_auto":
+                liters = pit.set_fuel_to_finish(state, announce=False)
+                if liters is not None:
+                    executed.append(f"{liters:.0f} litros calculados até o fim")
+                else:
+                    executed.append("combustível ainda sem média para cálculo automático")
+            elif act.name == "set_tire_compound":
+                comp = str(act.params.get("compound", "dry")).lower()
+                pit.set_tire_compound(comp, announce=False)
+                comp_lbl = "pneu de pista seca (Dry)" if comp == "dry" else ("pneu de chuva (Wet)" if comp == "wet" else f"composto {comp}")
+                executed.append(f"composto selecionado: {comp_lbl}")
+            elif act.name == "clear_tires":
+                pit.clear_tires()
+                executed.append("troca de pneus desmarcada")
+            elif act.name == "change_tires":
+                lf = bool(act.params.get("lf"))
+                rf = bool(act.params.get("rf"))
+                lr = bool(act.params.get("lr"))
+                rr = bool(act.params.get("rr"))
+                pit.change_tires(lf=lf, rf=rf, lr=lr, rr=rr, announce=False)
+                if lf and rf and lr and rr:
+                    executed.append("troca dos quatro pneus")
+                elif lf and rf and not lr and not rr:
+                    executed.append("troca dos pneus dianteiros")
+                elif lr and rr and not lf and not rf:
+                    executed.append("troca dos pneus traseiros")
+                elif lf and lr and not rf and not rr:
+                    executed.append("troca dos pneus esquerdos")
+                elif rf and rr and not lf and not lr:
+                    executed.append("troca dos pneus direitos")
+                else:
+                    wheels = [w for w, on in (("LF", lf), ("RF", rf), ("LR", lr), ("RR", rr)) if on]
+                    executed.append(f"troca de pneus {', '.join(wheels)}" if wheels else "pneus desmarcados")
+            elif act.name == "tearoff_windshield":
+                pit.tearoff_windshield(announce=False)
+                executed.append("limpeza de para-brisa")
+            elif act.name == "fast_repair":
+                pit.fast_repair(announce=False)
+                executed.append("reparo rápido ativado")
+            elif act.name == "send_chat_macro":
+                idx = int(act.params["macro_index"])
+                pit.send_chat_macro(idx)
+                executed.append(f"macro de chat {idx} enviada")
         return executed
 
     def try_handle_local(

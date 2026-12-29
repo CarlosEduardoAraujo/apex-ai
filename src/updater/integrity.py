@@ -151,6 +151,23 @@ def verify_self_integrity(
             version=str(manifest.get("version") or __version__),
         )
 
+    if str(manifest.get("app") or "").strip() not in ("", "Apex AI"):
+        return IntegrityStatus(
+            verified=False,
+            status="invalid_signature",
+            detail="Manifesto não pertence ao aplicativo Apex AI.",
+            version=str(manifest.get("version") or __version__),
+        )
+
+    manifest_ver = str(manifest.get("version") or "").lstrip("vV")
+    if manifest_ver and manifest_ver != __version__.lstrip("vV"):
+        return IntegrityStatus(
+            verified=False,
+            status="version_mismatch",
+            detail=f"Versão do manifesto ({manifest_ver}) diverge da versão do aplicativo ({__version__}).",
+            version=manifest_ver,
+        )
+
     expected_hash = str(manifest.get("exe_sha256") or "")
     if not verify_file_integrity(target_exe, expected_hash):
         return IntegrityStatus(

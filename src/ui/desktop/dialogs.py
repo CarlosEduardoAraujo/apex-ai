@@ -182,7 +182,7 @@ class CrashReportDialog(QDialog):
         if cb is not None:
             cb.setText(f"{self.report.issue_title}\n\n{self.report.issue_body}")
         self.btn_copy.setText("Copiado!")
-        QTimer.singleShot(1400, lambda: self.btn_copy.setText("Copiar Relatório"))
+        QTimer.singleShot(1400, self, lambda: self.btn_copy.setText("Copiar Relatório"))
 
 
 class DiscordWelcomeDialog(QDialog):

@@ -56,8 +56,20 @@ const LIC_PALETTE = {
 const TIRE_MAP = {
   S: ['#ef4444','S'], M: ['#facc15','M'], H: ['#f3f4f6','H'], W: ['#38bdf8','W'], D: ['#ef4444','S']
 };
+function escapeHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+function safeLogoName(name) {
+  const s = String(name || '');
+  return /^[a-zA-Z0-9._-]+$/.test(s) ? encodeURIComponent(s) : '';
+}
 function flagSvg(cc) {
-  const c = (cc || 'IR').toUpperCase();
+  const c = String(cc || 'IR').toUpperCase();
   if (c === 'BR') return `<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#009c3b"/><polygon points="12,2 21,8 12,14 3,8" fill="#ffdf00"/><circle cx="12" cy="8" r="3.8" fill="#002776"/><line x1="8.8" y1="7.7" x2="15.2" y2="8.5" stroke="#fff" stroke-width="1"/></svg>`;
   if (c === 'US') return `<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#fff"/><g fill="#b22234"><rect y="0" width="24" height="2.3"/><rect y="4.6" width="24" height="2.3"/><rect y="9.2" width="24" height="2.3"/><rect y="13.8" width="24" height="2.3"/></g><rect width="10.5" height="9" fill="#0a3161"/></svg>`;
   if (c === 'DE') return `<svg viewBox="0 0 24 16"><rect width="24" height="5.3" fill="#111"/><rect y="5.3" width="24" height="5.4" fill="#d00"/><rect y="10.7" width="24" height="5.3" fill="#ffce00"/></svg>`;
@@ -71,7 +83,8 @@ function flagSvg(cc) {
   if (c === 'PT') return `<svg viewBox="0 0 24 16"><rect width="9.5" height="16" fill="#006600"/><rect x="9.5" width="14.5" height="16" fill="#ff0000"/><circle cx="9.5" cy="8" r="2.8" fill="#ff0"/></svg>`;
   if (c === 'NL') return `<svg viewBox="0 0 24 16"><rect width="24" height="5.3" fill="#ae1c28"/><rect y="5.3" width="24" height="5.4" fill="#fff"/><rect y="10.7" width="24" height="5.3" fill="#21468b"/></svg>`;
   if (c === 'AU' || c === 'NZ') return `<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#00247d"/><rect width="10" height="8" fill="#012169"/><path d="M5,0 V8 M0,4 H10" stroke="#fff" stroke-width="2"/><path d="M5,0 V8 M0,4 H10" stroke="#c8102e" stroke-width="1"/></svg>`;
-  return `<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#1e293b"/><text x="12" y="11" fill="#cbd5e1" font-size="8" font-weight="700" text-anchor="middle">${c.slice(0,2)}</text></svg>`;
+  const label = escapeHtml(c.replace(/[^A-Z0-9]/g, '').slice(0, 2) || 'IR');
+  return `<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#1e293b"/><text x="12" y="11" fill="#cbd5e1" font-size="8" font-weight="700" text-anchor="middle">${label}</text></svg>`;
 }
 function licPillHtml(r) {
   const [bg, brd, fg] = LIC_PALETTE[r.lic_letter] || LIC_PALETTE.R;
@@ -80,14 +93,15 @@ function licPillHtml(r) {
     dTxt = r.ir_delta >= 0 ? `+${r.ir_delta}` : `${r.ir_delta}`;
     dCol = r.ir_delta > 0 ? '#86efac' : (r.ir_delta < 0 ? '#fca5a5' : fg);
   }
-  return `<div class="pill" style="background:${bg};border-color:${brd};color:${fg}"><span>${r.lic_str}</span><span>${r.ir_k}</span><span style="color:${dCol}">${dTxt}</span></div>`;
+  return `<div class="pill" style="background:${bg};border-color:${brd};color:${fg}"><span>${escapeHtml(r.lic_str)}</span><span>${escapeHtml(r.ir_k)}</span><span style="color:${dCol}">${escapeHtml(dTxt)}</span></div>`;
 }
 function tireBadgeHtml(tire) {
   const [col, ch] = TIRE_MAP[tire] || TIRE_MAP.S;
   return `<span class="tire" style="border-color:${col};color:${col}">${ch}</span>`;
 }
 function logoHtml(r) {
-  return r.logo ? `<img class="logo" src="${ASSET_BASE}/car_logos/${r.logo}" alt=""/>` : `<span class="logo"></span>`;
+  const safe = safeLogoName(r.logo);
+  return safe ? `<img class="logo" src="${ASSET_BASE}/car_logos/${safe}" alt=""/>` : `<span class="logo"></span>`;
 }
 const PREVIEW = new URLSearchParams(location.search).get('preview') === '1';
 const STATE_URL = `${API_BASE}/api/state${PREVIEW ? '?preview=1' : ''}`;
@@ -112,11 +126,17 @@ function startLoop(onState, onDisconnect, liveMs, retryMs = 350) {
     const st = await fetchState(alive ? 450 : 500);
     if (st) {
       alive = true;
-      onState(st);
+      try {
+        onState(st);
+      } catch (_err) {
+        // Keep polling even if a partial/malformed frame triggers a render error
+      }
       setTimeout(step, liveMs);
     } else {
       alive = false;
-      onDisconnect();
+      try {
+        onDisconnect();
+      } catch (_err) {}
       setTimeout(step, retryMs);
     }
   }

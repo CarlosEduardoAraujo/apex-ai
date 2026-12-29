@@ -134,10 +134,23 @@ class AutoFuelController:
 
             current_scheduled = int(round(state.pit.pit_sv_fuel_l)) if (state.pit.pit_sv_flags & 0x10) else 0
             # Detecta alteracao manual feita diretamente no F4 Black Box do iRacing
+            # (tolera 1L quando o iRacing limita PitSvFuel ao espaco restante do tanque)
+            max_addable = (
+                max(0.0, state.fuel.max_capacity_l - state.fuel.level_l)
+                if state.fuel.max_capacity_l is not None
+                else None
+            )
+            clamped_near_full = (
+                max_addable is not None
+                and self._last_sent_liters is not None
+                and abs(current_scheduled - int(round(max_addable))) <= 1
+                and self._last_sent_liters >= int(round(max_addable))
+            )
             if (
                 self._last_sent_liters is not None
                 and (now - self._last_sent_at) >= self._sdk_sync_grace_sec
                 and current_scheduled != self._last_sent_liters
+                and not clamped_near_full
             ):
                 self._manual_override = True
                 return None
