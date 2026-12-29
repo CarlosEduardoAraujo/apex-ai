@@ -40,6 +40,55 @@ class _PROCESSENTRY32W(ctypes.Structure):
     ]
 
 
+_KERNEL32_CONFIGURED = False
+
+
+def _get_kernel32():
+    global _KERNEL32_CONFIGURED
+    kernel32 = ctypes.windll.kernel32
+    if not _KERNEL32_CONFIGURED:
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+
+        kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+
+        kernel32.QueryFullProcessImageNameW.argtypes = [
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.LPWSTR,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+
+        kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+
+        kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
+        kernel32.Process32FirstW.restype = wintypes.BOOL
+
+        kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
+        kernel32.Process32NextW.restype = wintypes.BOOL
+
+        kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        kernel32.TerminateProcess.restype = wintypes.BOOL
+
+        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+        kernel32.CreateMutexW.restype = wintypes.HANDLE
+
+        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
+
+        kernel32.ReleaseMutex.argtypes = [wintypes.HANDLE]
+        kernel32.ReleaseMutex.restype = wintypes.BOOL
+
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        _KERNEL32_CONFIGURED = True
+    return kernel32
+
+
 def _normalize_exe_path(path: str | Path) -> str:
     try:
         resolved = str(Path(path).resolve())
@@ -52,7 +101,7 @@ def is_pid_running(pid: int) -> bool:
     if pid <= 0:
         return False
     if sys.platform == "win32":
-        kernel32 = ctypes.windll.kernel32
+        kernel32 = _get_kernel32()
         handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
         if not handle:
             return False
@@ -73,7 +122,7 @@ def is_pid_running(pid: int) -> bool:
 def _get_process_image_path(pid: int) -> str | None:
     if pid <= 0 or sys.platform != "win32":
         return None
-    kernel32 = ctypes.windll.kernel32
+    kernel32 = _get_kernel32()
     handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
     if not handle:
         return None
@@ -104,7 +153,7 @@ def _list_sibling_pids_by_image(image_path: Path) -> list[int]:
     target_norm = _normalize_exe_path(image_path)
     my_pid = os.getpid()
     parent_pid = os.getppid()
-    kernel32 = ctypes.windll.kernel32
+    kernel32 = _get_kernel32()
     snapshot = kernel32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
     if snapshot == _INVALID_HANDLE_VALUE or not snapshot:
         return []
@@ -130,7 +179,7 @@ def _terminate_pid(pid: int) -> bool:
     if pid <= 0 or pid == os.getpid():
         return False
     if sys.platform == "win32":
-        kernel32 = ctypes.windll.kernel32
+        kernel32 = _get_kernel32()
         handle = kernel32.OpenProcess(_PROCESS_TERMINATE, False, int(pid))
         if not handle:
             return False
@@ -260,7 +309,7 @@ class SingleInstanceGuard:
     def _acquire_handoff_mutex(self) -> int | None:
         if sys.platform != "win32":
             return None
-        kernel32 = ctypes.windll.kernel32
+        kernel32 = _get_kernel32()
         handle = kernel32.CreateMutexW(None, False, _MUTEX_NAME)
         if not handle:
             return None
@@ -274,7 +323,7 @@ class SingleInstanceGuard:
     def _release_handoff_mutex(handle: int | None) -> None:
         if handle is None or sys.platform != "win32":
             return
-        kernel32 = ctypes.windll.kernel32
+        kernel32 = _get_kernel32()
         try:
             kernel32.ReleaseMutex(handle)
         finally:

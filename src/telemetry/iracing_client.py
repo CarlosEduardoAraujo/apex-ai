@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import deque
 import math
 import re
+import threading
 import time
 from typing import Any
 
@@ -74,6 +75,7 @@ class IRacingClient(TelemetryClient):
         self._reconnect_interval_sec = reconnect_interval_sec
         self._fuel_avg_window_laps = max(1, fuel_avg_window_laps)
         self._ir: Any = irsdk.IRSDK() if irsdk is not None else None
+        self._sdk_lock = threading.RLock()
         self._connected: bool = False
         self._last_connect_attempt: float = 0.0
         self._last_session_tick: int | None = None
@@ -114,8 +116,14 @@ class IRacingClient(TelemetryClient):
         self._was_in_pit_stall: bool = False
 
     @property
+    def sdk_lock(self) -> threading.RLock:
+        """Lock reentrante para sincronizar acessos concorrentes a instancia pyirsdk."""
+        return self._sdk_lock
+
+    @property
     def is_connected(self) -> bool:
-        return self._connected and self._ir is not None and bool(self._ir.is_initialized and self._ir.is_connected)
+        with self._sdk_lock:
+            return self._connected and self._ir is not None and bool(self._ir.is_initialized and self._ir.is_connected)
 
     @property
     def raw_sdk(self) -> Any:
@@ -123,43 +131,45 @@ class IRacingClient(TelemetryClient):
         return self._ir
 
     def connect(self) -> bool:
-        if irsdk is None or self._ir is None:
+        with self._sdk_lock:
+            if irsdk is None or self._ir is None:
+                self._connected = False
+                return False
+
+            now = time.monotonic()
+            if not self._connected and (now - self._last_connect_attempt) < self._reconnect_interval_sec:
+                return False
+
+            self._last_connect_attempt = now
+            if self._ir.is_initialized and self._ir.is_connected:
+                self._connected = True
+                return True
+
+            # Fecha mapeamento antigo antes de tentar nova conexao para evitar leitura stale
+            if self._ir.is_initialized:
+                self._ir.shutdown()
+
+            if self._ir.startup() and self._ir.is_initialized and self._ir.is_connected:
+                self._connected = True
+                self._last_session_tick = None
+                self._last_tick_change_at = now
+                self._reset_session_tracking()
+                return True
+
             self._connected = False
             return False
 
-        now = time.monotonic()
-        if not self._connected and (now - self._last_connect_attempt) < self._reconnect_interval_sec:
-            return False
-
-        self._last_connect_attempt = now
-        if self._ir.is_initialized and self._ir.is_connected:
-            self._connected = True
-            return True
-
-        # Fecha mapeamento antigo antes de tentar nova conexao para evitar leitura stale
-        if self._ir.is_initialized:
-            self._ir.shutdown()
-
-        if self._ir.startup() and self._ir.is_initialized and self._ir.is_connected:
-            self._connected = True
-            self._last_session_tick = None
-            self._last_tick_change_at = now
-            self._reset_session_tracking()
-            return True
-
-        self._connected = False
-        return False
-
     def _mark_disconnected(self) -> None:
-        if self._ir is not None and self._ir.is_initialized:
-            try:
-                self._ir.shutdown()
-            except Exception:
-                pass
-        self._connected = False
-        self._last_session_tick = None
-        self._last_tick_change_at = 0.0
-        self._reset_session_tracking()
+        with self._sdk_lock:
+            if self._ir is not None and self._ir.is_initialized:
+                try:
+                    self._ir.shutdown()
+                except Exception:
+                    pass
+            self._connected = False
+            self._last_session_tick = None
+            self._last_tick_change_at = 0.0
+            self._reset_session_tracking()
 
     def disconnect(self) -> None:
         self._mark_disconnected()
@@ -617,12 +627,15 @@ class IRacingClient(TelemetryClient):
             if not self.connect():
                 return RaceState(timestamp_sec=time.time(), source="iracing", connected=False, is_on_track=False)
 
-        assert self._ir is not None
-        self._ir.freeze_var_buffer_latest()
-
-        if not (self._ir.is_initialized and self._ir.is_connected):
-            self._mark_disconnected()
-            return RaceState(timestamp_sec=time.time(), source="iracing", connected=False, is_on_track=False)
+        with self._sdk_lock:
+            assert self._ir is not None
+            if not (self._ir.is_initialized and self._ir.is_connected):
+                self._mark_disconnected()
+                return RaceState(timestamp_sec=time.time(), source="iracing", connected=False, is_on_track=False)
+            self._ir.freeze_var_buffer_latest()
+            if not (self._ir.is_initialized and self._ir.is_connected):
+                self._mark_disconnected()
+                return RaceState(timestamp_sec=time.time(), source="iracing", connected=False, is_on_track=False)
 
         # Heartbeat via SessionTick (avanca a 60 Hz com o simulador aberto; congela ao fechar o executavel)
         now_mono = time.monotonic()

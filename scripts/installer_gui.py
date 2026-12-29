@@ -197,11 +197,16 @@ def perform_install(
         shutil.rmtree(staging_dir, ignore_errors=True)
     staging_dir.mkdir(parents=True, exist_ok=True)
 
+    staging_root = staging_dir.resolve()
     with zipfile.ZipFile(payload_zip, "r") as zf:
         members = zf.infolist()
         total = max(1, len(members))
         for idx, member in enumerate(members, start=1):
-            zf.extract(member, staging_dir)
+            member_path = (staging_root / member.filename).resolve()
+            if not member_path.is_relative_to(staging_root):
+                shutil.rmtree(staging_dir, ignore_errors=True)
+                raise RuntimeError(f"Pacote de atualização inválido (caminho inseguro): {member.filename}")
+            zf.extract(member, staging_root)
             if on_progress and (idx % 20 == 0 or idx == total):
                 pct = 10 + int((idx / total) * 65)
                 on_progress(pct, f"Preparando arquivos ({idx}/{total})...")
@@ -546,12 +551,14 @@ def run_gui(default_dir: Path) -> int:
 
                 root.after(0, _finish)
             except Exception as exc:
+                err_msg = str(exc)
+
                 def _fail() -> None:
                     state["installing"] = False
                     btn_install.config(state="normal", text="Instalar Agora")
                     btn_cancel.config(state="normal")
-                    lbl_status.config(text=f"Erro: {exc}", fg="#fca5a5")
-                    messagebox.showerror("Erro na Instalação", str(exc))
+                    lbl_status.config(text=f"Erro: {err_msg}", fg="#fca5a5")
+                    messagebox.showerror("Erro na Instalação", err_msg)
 
                 root.after(0, _fail)
 

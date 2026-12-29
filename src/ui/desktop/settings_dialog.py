@@ -471,11 +471,20 @@ class SettingsDialog(QDialog):
         self.lbl_ptt_bind.setText("Segure 1 ou mais botões (ex: RSB + A) e solte · Esc cancela")
 
         def _worker() -> None:
+            def _emit_progress(partial: str) -> None:
+                try:
+                    self._ptt_progress.emit(partial)
+                except RuntimeError:
+                    pass
+
             captured = capture_next_ptt_binding(
                 timeout_sec=10.0,
-                on_progress=lambda partial: self._ptt_progress.emit(partial),
+                on_progress=_emit_progress,
             )
-            self._ptt_captured.emit(captured)
+            try:
+                self._ptt_captured.emit(captured)
+            except RuntimeError:
+                pass
 
         threading.Thread(target=_worker, name="PTTCapture", daemon=True).start()
 
@@ -515,7 +524,7 @@ class SettingsDialog(QDialog):
         if cb is not None:
             cb.setText(ed.text())
         btn.setText("Copiado!")
-        QTimer.singleShot(1400, lambda: btn.setText("Copiar"))
+        QTimer.singleShot(1400, btn, lambda b=btn: b.setText("Copiar"))
 
     def _update_ai_status_label(self, configured: bool, masked: str = "", pending_note: str = "") -> None:
         if pending_note:

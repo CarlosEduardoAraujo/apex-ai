@@ -4,6 +4,7 @@ from collections.abc import Callable
 import io
 import itertools
 from pathlib import Path
+import threading
 from typing import TYPE_CHECKING
 
 try:
@@ -11,7 +12,7 @@ try:
 except ImportError:  # pragma: no cover
     av = None
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
@@ -45,12 +46,12 @@ _BANNER_APEX = get_resource_path("assets", "branding", "apex_ai_banner.png")
 def _decode_mp3_file_to_pcm(mp3_path: Path, sample_rate: int = 24000) -> bytes:
     if av is None or not mp3_path.is_file():
         return b""
-    container = av.open(io.BytesIO(mp3_path.read_bytes()), format="mp3")
     resampler = av.AudioResampler(format="s16", layout="mono", rate=sample_rate)
     parts: list[bytes] = []
-    for frame in container.decode(audio=0):
-        for rframe in resampler.resample(frame):
-            parts.append(rframe.to_ndarray().tobytes())
+    with av.open(io.BytesIO(mp3_path.read_bytes()), format="mp3") as container:
+        for frame in container.decode(audio=0):
+            for rframe in resampler.resample(frame):
+                parts.append(rframe.to_ndarray().tobytes())
     return b"".join(parts)
 
 
@@ -110,6 +111,8 @@ class _ImagePreviewCard(QFrame):
 class HelpGuideDialog(QDialog):
     """Guia visual interativo e sonoro (estilo documentacao) do Apex AI."""
 
+    _update_check_done_signal = Signal(str)
+
     def __init__(
         self,
         app: RaceEngineerApp,
@@ -122,6 +125,7 @@ class HelpGuideDialog(QDialog):
         self.app = app
         self._on_open_api_settings = on_open_api_settings
         self._on_check_updates = on_check_updates
+        self._update_check_done_signal.connect(self._on_manual_update_check_done)
         self._integrity_status = integrity_status or verify_self_integrity()
         self._demo_seq = itertools.count(1)
         self._nav_buttons: list[QPushButton] = []
@@ -266,15 +270,27 @@ class HelpGuideDialog(QDialog):
     def _run_manual_update_check(self) -> None:
         if self._on_check_updates is None:
             return
+        check_fn = self._on_check_updates
         self._btn_check_upd.setEnabled(False)
         self._btn_check_upd.setText("Verificando...")
         self._lbl_audio_status.setText("Consultando GitHub Releases oficial...")
-        try:
-            msg = self._on_check_updates()
-            self._lbl_audio_status.setText(msg)
-        finally:
-            self._btn_check_upd.setEnabled(True)
-            self._btn_check_upd.setText("Verificar Atualizações")
+
+        def _worker() -> None:
+            try:
+                msg = check_fn()
+            except Exception as exc:
+                msg = f"Erro ao consultar atualizações: {exc}"
+            try:
+                self._update_check_done_signal.emit(msg)
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=_worker, name="HelpUpdateCheck", daemon=True).start()
+
+    def _on_manual_update_check_done(self, msg: str) -> None:
+        self._lbl_audio_status.setText(msg)
+        self._btn_check_upd.setEnabled(True)
+        self._btn_check_upd.setText("Verificar Atualizações")
 
     def _build_footer(self) -> QFrame:
         bar = QFrame()
@@ -519,7 +535,7 @@ class HelpGuideDialog(QDialog):
         if button is not None:
             orig = button.text()
             button.setText("🔊 Tocando...")
-            QTimer.singleShot(2200, lambda b=button, t=orig: b.setText(t))
+            QTimer.singleShot(2200, button, lambda b=button, t=orig: b.setText(t))
         return played
 
     # ---------- Página 1: Visão Geral ----------

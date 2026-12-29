@@ -184,17 +184,41 @@ class UpdateDialog(QDialog):
         self.progress.setRange(0, 0)  # indeterminado enquanto baixa manifesto
 
         def _worker() -> None:
+            def _emit_progress(done: int, total: int) -> None:
+                try:
+                    self._progress_signal.emit(done, total)
+                except RuntimeError:
+                    pass
+
+            def _emit_stage(msg: str) -> None:
+                try:
+                    self._stage_signal.emit(msg)
+                except RuntimeError:
+                    pass
+
             try:
                 installer = download_and_verify_update(
                     self.release,
-                    on_progress=lambda done, total: self._progress_signal.emit(done, total),
-                    on_stage=lambda msg: self._stage_signal.emit(msg),
+                    on_progress=_emit_progress,
+                    on_stage=_emit_stage,
                 )
-                self._done_signal.emit(installer)
+                try:
+                    self._done_signal.emit(installer)
+                except RuntimeError:
+                    pass
             except Exception as exc:
-                self._error_signal.emit(str(exc))
+                try:
+                    self._error_signal.emit(str(exc))
+                except RuntimeError:
+                    pass
 
         threading.Thread(target=_worker, name="ApexAIUpdater", daemon=True).start()
+
+    def closeEvent(self, event) -> None:
+        if self._downloading:
+            event.ignore()
+            return
+        super().closeEvent(event)
 
     def _on_stage(self, msg: str) -> None:
         self.lbl_status.setText(msg)

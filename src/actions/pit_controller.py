@@ -63,13 +63,15 @@ class PitController:
 
     def _send_pit_command(self, mode_name: str, value: int = 0) -> PitCommandRecord:
         with self._lock:
-            sdk = self._get_live_sdk()
             sent = False
-            if sdk is not None and irsdk is not None:
-                mode = getattr(irsdk.PitCommandMode, mode_name)
-                sdk.pit_command(mode, int(value))
-                sent = True
-            else:
+            if isinstance(self._client, IRacingClient):
+                with self._client.sdk_lock:
+                    sdk = self._get_live_sdk()
+                    if sdk is not None and irsdk is not None:
+                        mode = getattr(irsdk.PitCommandMode, mode_name)
+                        sdk.pit_command(mode, int(value))
+                        sent = True
+            if not sent:
                 if hasattr(self._client, "apply_mock_pit_command"):
                     self._client.apply_mock_pit_command(mode_name, int(value))
                 logger.info("[MOCK PIT] pit_command(%s, %d)", mode_name, value)
@@ -141,12 +143,18 @@ class PitController:
             to_add = min(to_add, max_addable)
         return round(to_add, 2)
 
-    def set_fuel_to_finish(self, state: RaceState, extra_laps_margin: float = 0.8) -> float | None:
+    def set_fuel_to_finish(
+        self,
+        state: RaceState,
+        extra_laps_margin: float = 0.8,
+        *,
+        announce: bool | None = None,
+    ) -> float | None:
         """Calcula e envia automaticamente o abastecimento necessario ate o fim da corrida."""
         liters = self.calculate_fuel_to_finish(state, extra_laps_margin=extra_laps_margin)
         if liters is None:
             return None
-        self.set_fuel(liters)
+        self.set_fuel(liters, announce=announce)
         return liters
 
     def change_tires(
@@ -158,6 +166,7 @@ class PitController:
         rr: bool = False,
         clear_first: bool = True,
         pressure_kpa: dict[str, int] | None = None,
+        announce: bool | None = None,
     ) -> list[PitCommandRecord]:
         """Seleciona troca de pneus individual ou completa (LF, RF, LR, RR).
 
@@ -175,21 +184,21 @@ class PitController:
                 records.append(self._send_pit_command(wheel, val))
 
         if any(enabled for _, enabled in selected):
-            self._announce("pit_confirmed")
+            self._announce("pit_confirmed", announce=announce)
         else:
-            self._announce("pit_cleared")
+            self._announce("pit_cleared", announce=announce)
         return records
 
-    def change_all_tires(self, pressure_kpa: dict[str, int] | None = None) -> list[PitCommandRecord]:
-        return self.change_tires(lf=True, rf=True, lr=True, rr=True, clear_first=True, pressure_kpa=pressure_kpa)
+    def change_all_tires(self, pressure_kpa: dict[str, int] | None = None, *, announce: bool | None = None) -> list[PitCommandRecord]:
+        return self.change_tires(lf=True, rf=True, lr=True, rr=True, clear_first=True, pressure_kpa=pressure_kpa, announce=announce)
 
-    def change_left_tires(self) -> list[PitCommandRecord]:
-        return self.change_tires(lf=True, lr=True, clear_first=True)
+    def change_left_tires(self, *, announce: bool | None = None) -> list[PitCommandRecord]:
+        return self.change_tires(lf=True, lr=True, clear_first=True, announce=announce)
 
-    def change_right_tires(self) -> list[PitCommandRecord]:
-        return self.change_tires(rf=True, rr=True, clear_first=True)
+    def change_right_tires(self, *, announce: bool | None = None) -> list[PitCommandRecord]:
+        return self.change_tires(rf=True, rr=True, clear_first=True, announce=announce)
 
-    def set_tire_compound(self, compound: str | int) -> PitCommandRecord:
+    def set_tire_compound(self, compound: str | int, *, announce: bool | None = None) -> PitCommandRecord:
         """Seleciona o composto de pneu no box via irsdk_PitCommand_TC (0=Dry/Slick, 1=Wet/Chuva)."""
         if isinstance(compound, int):
             idx = max(0, min(5, compound))
@@ -208,19 +217,19 @@ class PitController:
             }
             idx = compound_map.get(key, 0)
         rec = self._send_pit_command("tc", idx)
-        self._announce("pit_confirmed")
+        self._announce("pit_confirmed", announce=announce)
         return rec
 
-    def tearoff_windshield(self) -> PitCommandRecord:
+    def tearoff_windshield(self, *, announce: bool | None = None) -> PitCommandRecord:
         """Ativa limpeza do para-brisa (tearoff)."""
         rec = self._send_pit_command("ws", 0)
-        self._announce("pit_confirmed")
+        self._announce("pit_confirmed", announce=announce)
         return rec
 
-    def fast_repair(self) -> PitCommandRecord:
+    def fast_repair(self, *, announce: bool | None = None) -> PitCommandRecord:
         """Ativa reparo rapido (Fast Repair), se disponivel na sessao."""
         rec = self._send_pit_command("fr", 0)
-        self._announce("pit_confirmed")
+        self._announce("pit_confirmed", announce=announce)
         return rec
 
     def send_chat_macro(self, macro_index: int) -> PitCommandRecord | None:
@@ -234,12 +243,14 @@ class PitController:
                 return None
             self._last_chat_time = now
 
-            sdk = self._get_live_sdk()
             sent = False
-            if sdk is not None and irsdk is not None:
-                sdk.chat_command_macro(int(macro_index))
-                sent = True
-            else:
+            if isinstance(self._client, IRacingClient):
+                with self._client.sdk_lock:
+                    sdk = self._get_live_sdk()
+                    if sdk is not None and irsdk is not None:
+                        sdk.chat_command_macro(int(macro_index))
+                        sent = True
+            if not sent:
                 logger.info("[MOCK CHAT] chat_command_macro(%d)", macro_index)
 
             rec = PitCommandRecord(

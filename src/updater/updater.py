@@ -173,7 +173,10 @@ def download_and_verify_update(
             "Atualização bloqueada por segurança: arquivo 'release_manifest.json' assinado não encontrado."
         )
 
-    out_dir = dest_dir or (Path(tempfile.gettempdir()) / "ApexAI_Update" / release.version)
+    safe_ver = Path(release.version).name.strip()
+    if not safe_ver or safe_ver in (".", "..") or safe_ver != release.version.strip():
+        raise RuntimeError(f"Versão inválida para download: {release.version!r}")
+    out_dir = (dest_dir or (Path(tempfile.gettempdir()) / "ApexAI_Update" / safe_ver)).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
     if on_stage:
@@ -196,9 +199,15 @@ def download_and_verify_update(
     if len(expected_sha) != 64:
         raise RuntimeError("Manifesto assinado não contém SHA-256 válido do instalador.")
 
+    safe_name = Path(release.installer_name).name.strip()
+    if not safe_name or safe_name in (".", "..") or safe_name != release.installer_name.strip():
+        raise RuntimeError(f"Nome de instalador inválido: {release.installer_name!r}")
+    installer_path = (out_dir / safe_name).resolve()
+    if not installer_path.is_relative_to(out_dir):
+        raise RuntimeError(f"Caminho de instalador fora do diretório esperado: {release.installer_name!r}")
+
     if on_stage:
-        on_stage(f"Baixando {release.installer_name}...")
-    installer_path = out_dir / release.installer_name
+        on_stage(f"Baixando {safe_name}...")
     _download_file(release.installer_url, installer_path, timeout=180.0, on_progress=on_progress)
 
     if on_stage:
